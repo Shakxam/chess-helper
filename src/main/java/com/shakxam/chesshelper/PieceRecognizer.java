@@ -221,7 +221,10 @@ public class PieceRecognizer {
 
         for (int row = 0; row < 8; row++) {
             for (int col = 0; col < 8; col++) {
-                if (!occupied[row][col]) continue;
+                // Once a starting-position candidate is found, sample all
+                // known starting squares directly. This avoids losing a class
+                // just because the occupancy heuristic missed one piece.
+                if (startingClass(row, col) < 0) continue;
 
                 int sampleRow = flipped ? 7 - row : row;
                 int sampleCol = flipped ? 7 - col : col;
