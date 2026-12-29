@@ -46,6 +46,7 @@ public class CaptureService extends Service {
     private ExecutorService analysisExecutor;
     private TextToSpeech tts;
     private final AtomicBoolean detectionAnnounced = new AtomicBoolean(false);
+    private final AtomicBoolean calibrationAnnounced = new AtomicBoolean(false);
     private int consecutiveDetections = 0;
     private long lastDetectionTime = 0L;
 
@@ -122,7 +123,20 @@ public class CaptureService extends Service {
                     if (pieces != null) {
                         Log.d(TAG,
                                 "Board occupancy: " + pieces.occupiedSquares +
-                                        "/64, map=" + pieces.fen);
+                                        "/64, map=" + pieces.fen +
+                                        ", recognized=" + pieces.recognizedPieces +
+                                        ", calibrated=" + pieces.calibrated);
+
+                        if (pieces.calibrated
+                                && calibrationAnnounced.compareAndSet(false, true)
+                                && tts != null) {
+                            handler.post(() -> tts.speak(
+                                    "Piece recognition calibrated",
+                                    TextToSpeech.QUEUE_ADD,
+                                    null,
+                                    "piece_calibrated"
+                            ));
+                        }
                     }
 
                     Log.d(
@@ -160,7 +174,7 @@ public class CaptureService extends Service {
 
         createNotificationChannel();
         detector = new ChessBoardDetector();
-        pieceRecognizer = new PieceRecognizer();
+        pieceRecognizer = new PieceRecognizer(this);
         analysisExecutor = Executors.newSingleThreadExecutor();
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
@@ -352,6 +366,7 @@ public class CaptureService extends Service {
 
         running = false;
         detectionAnnounced.set(false);
+        calibrationAnnounced.set(false);
         consecutiveDetections = 0;
         lastDetectionTime = 0L;
         if (imageReader != null) {
