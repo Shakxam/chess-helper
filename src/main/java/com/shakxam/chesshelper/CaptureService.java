@@ -19,6 +19,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.speech.tts.TextToSpeech;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.ExecutorService;
@@ -42,6 +43,8 @@ public class CaptureService extends Service {
 
     private ChessBoardDetector detector;
     private ExecutorService analysisExecutor;
+    private TextToSpeech tts;
+    private final AtomicBoolean detectionAnnounced = new AtomicBoolean(false);
 
     private volatile boolean running = false;
     private volatile long lastAnalysisTime = 0L;
@@ -93,6 +96,15 @@ public class CaptureService extends Service {
                         detector.detect(analysisBitmap);
 
                 if (board != null) {
+                    if (detectionAnnounced.compareAndSet(false, true)
+                            && tts != null) {
+                        handler.post(() -> tts.speak(
+                                "Chessboard detected",
+                                TextToSpeech.QUEUE_FLUSH,
+                                null,
+                                "board_detected"
+                        ));
+                    }
                     Log.d(
                             TAG,
                             "Chessboard detected: left=" + board.left +
@@ -124,6 +136,12 @@ public class CaptureService extends Service {
         createNotificationChannel();
         detector = new ChessBoardDetector();
         analysisExecutor = Executors.newSingleThreadExecutor();
+        tts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) {
+                tts.setLanguage(java.util.Locale.US);
+                tts.setSpeechRate(1.0f);
+            }
+        });
     }
 
     @Override
@@ -307,6 +325,7 @@ public class CaptureService extends Service {
         }
 
         running = false;
+        detectionAnnounced.set(false);
         if (imageReader != null) {
             imageReader.setOnImageAvailableListener(null, null);
         }
