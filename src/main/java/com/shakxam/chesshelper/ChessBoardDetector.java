@@ -28,21 +28,41 @@ public class ChessBoardDetector {
 
         int width = bitmap.getWidth();
         int height = bitmap.getHeight();
+        int minDimension = Math.min(width, height);
+
+        if (minDimension < 160) {
+            return null;
+        }
 
         /*
-         * Start with a grid of possible square sizes.
-         * This is deliberately conservative for the first test.
+         * Work on a small number of board-size candidates.
+         * The frame is already downscaled by CaptureService.
          */
-        int minSize = Math.min(width, height) / 5;
-        int maxSize = Math.min(width, height) * 4 / 5;
+        int minSize = Math.max(160, minDimension / 4);
+        int maxSize = Math.min(
+                Math.min(width, height),
+                minDimension * 9 / 10
+        );
 
-        for (int boardSize = minSize; boardSize <= maxSize; boardSize += 8) {
+        int candidates = 12;
+        int sizeStep = Math.max(
+                8,
+                (maxSize - minSize) / Math.max(1, candidates - 1)
+        );
 
-            int step = Math.max(8, boardSize / 32);
+        for (int boardSize = minSize;
+             boardSize <= maxSize;
+             boardSize += sizeStep) {
 
-            for (int top = 0; top + boardSize <= height; top += step) {
+            int positionStep = Math.max(16, boardSize / 10);
 
-                for (int left = 0; left + boardSize <= width; left += step) {
+            for (int top = 0;
+                 top + boardSize <= height;
+                 top += positionStep) {
+
+                for (int left = 0;
+                     left + boardSize <= width;
+                     left += positionStep) {
 
                     if (looksLikeChessBoard(
                             bitmap,
@@ -71,33 +91,23 @@ public class ChessBoardDetector {
 
         int square = size / 8;
 
-        if (square < 5) {
+        if (square < 10) {
             return false;
         }
 
-        int alternatingScore = 0;
-        int samples = 0;
+        int horizontalMatches = 0;
+        int verticalMatches = 0;
+        int horizontalSamples = 0;
+        int verticalSamples = 0;
+        int brightnessSum = 0;
+        int brightnessSquaredSum = 0;
+        int sampleCount = 0;
 
-        /*
-         * Check the centres of the 64 squares.
-         *
-         * A chessboard should have alternating light/dark
-         * squares, so neighbouring squares should have
-         * noticeably different average brightness.
-         */
         for (int row = 0; row < 8; row++) {
-
             for (int col = 0; col < 8; col++) {
 
-                int x =
-                        left +
-                        col * square +
-                        square / 2;
-
-                int y =
-                        top +
-                        row * square +
-                        square / 2;
+                int x = left + col * square + square / 2;
+                int y = top + row * square + square / 2;
 
                 if (x >= bitmap.getWidth()
                         || y >= bitmap.getHeight()) {
@@ -107,39 +117,67 @@ public class ChessBoardDetector {
                 int current =
                         brightness(bitmap.getPixel(x, y));
 
-                if (col < 7) {
+                brightnessSum += current;
+                brightnessSquaredSum += current * current;
+                sampleCount++;
 
+                if (col < 7) {
                     int nx =
-                            left +
-                            (col + 1) * square +
-                            square / 2;
+                            left + (col + 1) * square + square / 2;
 
                     int neighbour =
-                            brightness(
-                                    bitmap.getPixel(nx, y)
-                            );
+                            brightness(bitmap.getPixel(nx, y));
 
-                    if (Math.abs(current - neighbour) > 15) {
-                        alternatingScore++;
+                    if (Math.abs(current - neighbour) >= 18) {
+                        horizontalMatches++;
                     }
 
-                    samples++;
+                    horizontalSamples++;
+                }
+
+                if (row < 7) {
+                    int ny =
+                            top + (row + 1) * square + square / 2;
+
+                    int neighbour =
+                            brightness(bitmap.getPixel(x, ny));
+
+                    if (Math.abs(current - neighbour) >= 18) {
+                        verticalMatches++;
+                    }
+
+                    verticalSamples++;
                 }
             }
         }
 
-        if (samples == 0) {
+        if (sampleCount == 0) {
             return false;
         }
 
+        double horizontalRatio =
+                (double) horizontalMatches / horizontalSamples;
+
+        double verticalRatio =
+                (double) verticalMatches / verticalSamples;
+
+        double mean =
+                (double) brightnessSum / sampleCount;
+
+        double variance =
+                (double) brightnessSquaredSum / sampleCount
+                        - mean * mean;
+
         /*
-         * Require a reasonable amount of alternating contrast.
+         * Require alternating contrast in both directions and
+         * enough overall variation to avoid flat UI areas.
          */
-        return alternatingScore >= samples * 0.55;
+        return horizontalRatio >= 0.55
+                && verticalRatio >= 0.55
+                && variance >= 250.0;
     }
 
     private int brightness(int color) {
-
         int r = Color.red(color);
         int g = Color.green(color);
         int b = Color.blue(color);
