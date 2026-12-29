@@ -7,25 +7,53 @@ import android.os.Bundle;
 import android.widget.Button;
 
 public class MainActivity extends Activity {
+
+    private static final int SCREEN_CAPTURE_REQUEST = 1001;
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+
         Button button = new Button(this);
-        button.setText("Start screen share test");
+        button.setText("Start Chess Helper");
+
         button.setOnClickListener(v -> {
-            MediaProjectionManager m = getSystemService(MediaProjectionManager.class);
-            startActivityForResult(m.createScreenCaptureIntent(), 1);
+            MediaProjectionManager manager =
+                    getSystemService(MediaProjectionManager.class);
+
+            Intent captureIntent =
+                    manager.createScreenCaptureIntent();
+
+            startActivityForResult(
+                    captureIntent,
+                    SCREEN_CAPTURE_REQUEST
+            );
         });
+
         setContentView(button);
     }
 
     @Override
-    protected void onActivityResult(int request, int result, Intent data) {
-        if (request == 1 && result == RESULT_OK) {
-            Intent i = new Intent(this, CaptureService.class);
-            i.putExtra("code", result);
-            i.putExtra("data", data);
-            startForegroundService(i);
+    protected void onActivityResult(
+            int requestCode,
+            int resultCode,
+            Intent data) {
+
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == SCREEN_CAPTURE_REQUEST
+                && resultCode == RESULT_OK
+                && data != null) {
+
+            Intent serviceIntent =
+                    new Intent(this, CaptureService.class);
+
+            serviceIntent.putExtra("code", resultCode);
+            serviceIntent.putExtra("data", data);
+
+            startForegroundService(serviceIntent);
+
+            finish();
         }
     }
 }
