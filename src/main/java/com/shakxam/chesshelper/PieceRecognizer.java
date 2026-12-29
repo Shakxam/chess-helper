@@ -98,7 +98,10 @@ public class PieceRecognizer {
             }
         }
 
-        if (isStartingPosition(occupied)) {
+        // The generic occupancy test can miss a few anti-aliased pieces, so
+        // calibration uses a tolerant starting-position check rather than
+        // requiring all 32 squares to pass the occupancy threshold.
+        if (isStartingPositionCandidate(occupied)) {
             if (calibrate(bitmap, board, occupied)) {
                 lastCalibrationOccupied = occupiedCount;
             }
@@ -145,26 +148,28 @@ public class PieceRecognizer {
         );
     }
 
-    private boolean isStartingPosition(boolean[][] occupied) {
-        int count = 0;
+    private boolean isStartingPositionCandidate(boolean[][] occupied) {
+        int total = 0;
+        int[] rankCounts = new int[8];
 
         for (int row = 0; row < 8; row++) {
             for (int col = 0; col < 8; col++) {
-                boolean expected =
-                        row == 0 ||
-                        row == 1 ||
-                        row == 6 ||
-                        row == 7;
-
-                if (occupied[row][col] != expected) {
-                    return false;
+                if (occupied[row][col]) {
+                    total++;
+                    rankCounts[row]++;
                 }
-
-                if (occupied[row][col]) count++;
             }
         }
 
-        return count == 32;
+        // Normal Chess.com starting boards should have dense back/pawn ranks
+        // and an almost empty middle. Allow a few missed/extra detections.
+        if (total < 26 || total > 38) return false;
+        if (rankCounts[0] < 5 || rankCounts[1] < 5) return false;
+        if (rankCounts[6] < 5 || rankCounts[7] < 5) return false;
+
+        int middle = rankCounts[2] + rankCounts[3] +
+                rankCounts[4] + rankCounts[5];
+        return middle <= 4;
     }
 
     private boolean calibrate(
