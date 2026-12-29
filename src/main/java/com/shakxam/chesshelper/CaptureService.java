@@ -42,6 +42,7 @@ public class CaptureService extends Service {
     private ImageReader imageReader;
 
     private ChessBoardDetector detector;
+    private PieceRecognizer pieceRecognizer;
     private ExecutorService analysisExecutor;
     private TextToSpeech tts;
     private final AtomicBoolean detectionAnnounced = new AtomicBoolean(false);
@@ -115,6 +116,15 @@ public class CaptureService extends Service {
                                 "board_detected"
                         ));
                     }
+                    PieceRecognizer.Result pieces =
+                            pieceRecognizer.recognize(analysisBitmap, board);
+
+                    if (pieces != null) {
+                        Log.d(TAG,
+                                "Board occupancy: " + pieces.occupiedSquares +
+                                        "/64, map=" + pieces.fen);
+                    }
+
                     Log.d(
                             TAG,
                             "Chessboard detected: left=" + board.left +
@@ -150,6 +160,7 @@ public class CaptureService extends Service {
 
         createNotificationChannel();
         detector = new ChessBoardDetector();
+        pieceRecognizer = new PieceRecognizer();
         analysisExecutor = Executors.newSingleThreadExecutor();
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
