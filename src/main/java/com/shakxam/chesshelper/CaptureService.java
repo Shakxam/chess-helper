@@ -45,6 +45,8 @@ public class CaptureService extends Service {
     private ExecutorService analysisExecutor;
     private TextToSpeech tts;
     private final AtomicBoolean detectionAnnounced = new AtomicBoolean(false);
+    private int consecutiveDetections = 0;
+    private long lastDetectionTime = 0L;
 
     private volatile boolean running = false;
     private volatile long lastAnalysisTime = 0L;
@@ -96,7 +98,15 @@ public class CaptureService extends Service {
                         detector.detect(analysisBitmap);
 
                 if (board != null) {
-                    if (detectionAnnounced.compareAndSet(false, true)
+                    long detectionNow = System.currentTimeMillis();
+                    if (detectionNow - lastDetectionTime > 1500) {
+                        consecutiveDetections = 0;
+                    }
+                    lastDetectionTime = detectionNow;
+                    consecutiveDetections++;
+
+                    if (consecutiveDetections >= 2
+                            && detectionAnnounced.compareAndSet(false, true)
                             && tts != null) {
                         handler.post(() -> tts.speak(
                                 "Chessboard detected",
@@ -112,6 +122,11 @@ public class CaptureService extends Service {
                                     " size=" + board.size +
                                     " square=" + board.squareSize()
                     );
+                } else {
+                    if (System.currentTimeMillis() - lastDetectionTime > 1500) {
+                        consecutiveDetections = 0;
+                        detectionAnnounced.set(false);
+                    }
                 }
 
             } catch (Throwable t) {
@@ -326,6 +341,8 @@ public class CaptureService extends Service {
 
         running = false;
         detectionAnnounced.set(false);
+        consecutiveDetections = 0;
+        lastDetectionTime = 0L;
         if (imageReader != null) {
             imageReader.setOnImageAvailableListener(null, null);
         }
