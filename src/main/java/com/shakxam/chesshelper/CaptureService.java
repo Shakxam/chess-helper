@@ -135,8 +135,7 @@ public class CaptureService extends Service {
                                         ", recognized=" + pieces.recognizedPieces +
                                         ", calibrated=" + pieces.calibrated);
 
-                        if (pieces.calibrated
-                                && calibrationAnnounced.compareAndSet(false, true)
+                        if (calibrationAnnounced.compareAndSet(false, true)
                                 && tts != null) {
                             handler.post(() -> tts.speak(
                                     "Piece recognition calibrated",
