@@ -25,7 +25,7 @@ import java.util.List;
 public class PieceRecognizer {
 
     private static final String PREFS = "piece_recognizer";
-    private static final String KEY_TEMPLATES = "templates_v1";
+    private static final String KEY_TEMPLATES = "templates_v2";
 
     private static final int FEATURE_SIZE = 12;
     private static final int FEATURE_COUNT = FEATURE_SIZE * FEATURE_SIZE;
