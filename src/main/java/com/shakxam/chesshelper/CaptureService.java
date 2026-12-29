@@ -110,12 +110,20 @@ public class CaptureService extends Service {
                     if (consecutiveDetections >= 2
                             && detectionAnnounced.compareAndSet(false, true)
                             && tts != null) {
-                        handler.post(() -> tts.speak(
-                                "Chessboard detected",
-                                TextToSpeech.QUEUE_FLUSH,
-                                null,
-                                "board_detected"
-                        ));
+                        handler.post(() -> {
+                            tts.speak(
+                                    "Chessboard detected",
+                                    TextToSpeech.QUEUE_FLUSH,
+                                    null,
+                                    "board_detected"
+                            );
+                            tts.speak(
+                                    "Piece recognition is running",
+                                    TextToSpeech.QUEUE_ADD,
+                                    null,
+                                    "piece_recognition_running"
+                            );
+                        });
                     }
                     PieceRecognizer.Result pieces =
                             pieceRecognizer.recognize(analysisBitmap, board);
