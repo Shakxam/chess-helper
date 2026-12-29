@@ -307,7 +307,9 @@ public class CaptureService extends Service {
         }
 
         running = false;
-        handler.removeCallbacks(imageListener);
+        if (imageReader != null) {
+            imageReader.setOnImageAvailableListener(null, null);
+        }
 
         if (virtualDisplay != null) {
             virtualDisplay.release();
