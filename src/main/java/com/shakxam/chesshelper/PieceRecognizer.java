@@ -101,8 +101,11 @@ public class PieceRecognizer {
         // The generic occupancy test can miss a few anti-aliased pieces, so
         // calibration uses a tolerant starting-position check rather than
         // requiring all 32 squares to pass the occupancy threshold.
-        if (isStartingPositionCandidate(occupied)) {
-            if (calibrate(bitmap, board, occupied)) {
+        // BoardDetector already confirmed this is an 8x8 chessboard. For the first
+        // calibration, directly try the canonical 32 starting squares instead of
+        // depending on the separate occupancy heuristic.
+        if (!calibrated) {
+            if (calibrateFromStartingPosition(bitmap, board)) {
                 lastCalibrationOccupied = occupiedCount;
             }
         }
@@ -148,29 +151,51 @@ public class PieceRecognizer {
         );
     }
 
-    private boolean isStartingPositionCandidate(boolean[][] occupied) {
-        int total = 0;
-        int[] rankCounts = new int[8];
+    private boolean calibrateFromStartingPosition(
+            Bitmap bitmap,
+            ChessBoardDetector.Board board) {
 
+        int square = board.squareSize();
+        if (square < 12) return false;
+
+        float[][] learned = new float[CLASS_COUNT][FEATURE_COUNT];
+        int[] counts = new int[CLASS_COUNT];
+
+        // The detector's board geometry is the source of truth. Learn the
+        // 12 visual classes from the known starting layout.
         for (int row = 0; row < 8; row++) {
             for (int col = 0; col < 8; col++) {
-                if (occupied[row][col]) {
-                    total++;
-                    rankCounts[row]++;
+                int classIndex = startingClass(row, col);
+                if (classIndex < 0) continue;
+
+                int left = board.left + col * square;
+                int top = board.top + row * square;
+                float[] feature = extractFeature(bitmap, left, top, square);
+
+                for (int i = 0; i < FEATURE_COUNT; i++) {
+                    learned[classIndex][i] += feature[i];
                 }
+                counts[classIndex]++;
             }
         }
 
-        // Normal Chess.com starting boards should have dense back/pawn ranks
-        // and an almost empty middle. Allow a few missed/extra detections.
-        if (total < 26 || total > 38) return false;
-        if (rankCounts[0] < 5 || rankCounts[1] < 5) return false;
-        if (rankCounts[6] < 5 || rankCounts[7] < 5) return false;
+        for (int i = 0; i < CLASS_COUNT; i++) {
+            if (counts[i] == 0) return false;
+            for (int j = 0; j < FEATURE_COUNT; j++) {
+                learned[i][j] /= counts[i];
+            }
+        }
 
-        int middle = rankCounts[2] + rankCounts[3] +
-                rankCounts[4] + rankCounts[5];
-        return middle <= 4;
+        for (int i = 0; i < CLASS_COUNT; i++) {
+            System.arraycopy(learned[i], 0, templates[i], 0, FEATURE_COUNT);
+            templateCounts[i] = counts[i];
+        }
+
+        calibrated = true;
+        saveTemplates();
+        return true;
     }
+
 
     private boolean calibrate(
             Bitmap bitmap,
