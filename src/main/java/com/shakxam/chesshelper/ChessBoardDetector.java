@@ -95,17 +95,13 @@ public class ChessBoardDetector {
             return false;
         }
 
-        int horizontalMatches = 0;
-        int verticalMatches = 0;
-        int horizontalSamples = 0;
-        int verticalSamples = 0;
-        int brightnessSum = 0;
-        int brightnessSquaredSum = 0;
-        int sampleCount = 0;
+        int[] paritySum = new int[2];
+        int[] parityCount = new int[2];
+        int alternatingMatches = 0;
+        int alternatingSamples = 0;
 
         for (int row = 0; row < 8; row++) {
             for (int col = 0; col < 8; col++) {
-
                 int x = left + col * square + square / 2;
                 int y = top + row * square + square / 2;
 
@@ -114,67 +110,48 @@ public class ChessBoardDetector {
                     return false;
                 }
 
-                int current =
-                        brightness(bitmap.getPixel(x, y));
+                int current = brightness(bitmap.getPixel(x, y));
+                int parity = (row + col) & 1;
 
-                brightnessSum += current;
-                brightnessSquaredSum += current * current;
-                sampleCount++;
+                paritySum[parity] += current;
+                parityCount[parity]++;
 
                 if (col < 7) {
-                    int nx =
-                            left + (col + 1) * square + square / 2;
-
-                    int neighbour =
-                            brightness(bitmap.getPixel(nx, y));
-
-                    if (Math.abs(current - neighbour) >= 18) {
-                        horizontalMatches++;
+                    int nx = left + (col + 1) * square + square / 2;
+                    int neighbour = brightness(bitmap.getPixel(nx, y));
+                    if (Math.abs(current - neighbour) >= 22) {
+                        alternatingMatches++;
                     }
-
-                    horizontalSamples++;
+                    alternatingSamples++;
                 }
 
                 if (row < 7) {
-                    int ny =
-                            top + (row + 1) * square + square / 2;
-
-                    int neighbour =
-                            brightness(bitmap.getPixel(x, ny));
-
-                    if (Math.abs(current - neighbour) >= 18) {
-                        verticalMatches++;
+                    int ny = top + (row + 1) * square + square / 2;
+                    int neighbour = brightness(bitmap.getPixel(x, ny));
+                    if (Math.abs(current - neighbour) >= 22) {
+                        alternatingMatches++;
                     }
-
-                    verticalSamples++;
+                    alternatingSamples++;
                 }
             }
         }
 
-        if (sampleCount == 0) {
-            return false;
-        }
+        double parityMean0 =
+                (double) paritySum[0] / parityCount[0];
+        double parityMean1 =
+                (double) paritySum[1] / parityCount[1];
+        double parityContrast = Math.abs(parityMean0 - parityMean1);
 
-        double horizontalRatio =
-                (double) horizontalMatches / horizontalSamples;
-
-        double verticalRatio =
-                (double) verticalMatches / verticalSamples;
-
-        double mean =
-                (double) brightnessSum / sampleCount;
-
-        double variance =
-                (double) brightnessSquaredSum / sampleCount
-                        - mean * mean;
+        double alternatingRatio =
+                (double) alternatingMatches / alternatingSamples;
 
         /*
-         * Require alternating contrast in both directions and
-         * enough overall variation to avoid flat UI areas.
+         * A real chessboard should have a consistent light/dark
+         * checker pattern across the whole 8x8 grid, not merely
+         * lots of random brightness changes.
          */
-        return horizontalRatio >= 0.55
-                && verticalRatio >= 0.55
-                && variance >= 250.0;
+        return parityContrast >= 12.0
+                && alternatingRatio >= 0.70;
     }
 
     private int brightness(int color) {
