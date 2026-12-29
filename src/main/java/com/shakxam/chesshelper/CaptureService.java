@@ -1,6 +1,9 @@
 package com.shakxam.chesshelper;
 
-import android.app.*;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.PixelFormat;
@@ -13,65 +16,234 @@ import android.media.projection.MediaProjectionManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.speech.tts.TextToSpeech;
 import android.util.DisplayMetrics;
 
 public class CaptureService extends Service {
-    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    private static final String CHANNEL_ID = "chess_helper_capture";
+    private static final int NOTIFICATION_ID = 1;
+
+    private final Handler handler =
+            new Handler(Looper.getMainLooper());
+
     private MediaProjection projection;
-    private VirtualDisplay display;
-    private ImageReader reader;
-    private TextToSpeech voice;
+    private VirtualDisplay virtualDisplay;
+    private ImageReader imageReader;
+
+    private boolean running = false;
+
+    private final ImageReader.OnImageAvailableListener
+            imageListener = reader -> {
+
+        if (!running) {
+            return;
+        }
+
+        Image image = reader.acquireLatestImage();
+
+        if (image == null) {
+            return;
+        }
+
+        try {
+            /*
+             * Phase 1:
+             *
+             * We successfully received a screen frame.
+             *
+             * Later phases will process the Image here:
+             *
+             * Image
+             *   ↓
+             * Chessboard detection
+             *   ↓
+             * Piece recognition
+             *   ↓
+             * FEN
+             *   ↓
+             * Chess engine
+             */
+        } finally {
+            image.close();
+        }
+    };
 
     @Override
-    public int onStartCommand(Intent intent, int flags, int id) {
-        NotificationChannel channel = new NotificationChannel(
-                "capture", "Screen capture", NotificationManager.IMPORTANCE_LOW);
-        getSystemService(NotificationManager.class).createNotificationChannel(channel);
-        Notification note = new Notification.Builder(this, "capture")
-                .setContentTitle("Chess Helper is viewing your screen")
-                .setSmallIcon(android.R.drawable.ic_menu_view)
-                .build();
-        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+    public void onCreate() {
+        super.onCreate();
 
-        MediaProjectionManager m = getSystemService(MediaProjectionManager.class);
-        projection = m.getMediaProjection(intent.getIntExtra("code", 0),
-                (Intent) intent.getParcelableExtra("data"));
-        projection.registerCallback(new MediaProjection.Callback() {
-            @Override public void onStop() { stopSelf(); }
-        }, handler);
+        createNotificationChannel();
+    }
 
-        DisplayMetrics s = getResources().getDisplayMetrics();
-        reader = ImageReader.newInstance(s.widthPixels, s.heightPixels,
-                PixelFormat.RGBA_8888, 2);
-        display = projection.createVirtualDisplay("chess", s.widthPixels,
-                s.heightPixels, s.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader.getSurface(), null, handler);
+    @Override
+    public int onStartCommand(
+            Intent intent,
+            int flags,
+            int startId) {
 
-        voice = new TextToSpeech(this, status -> { });
-        handler.postDelayed(this::check, 5000);
+        if (intent == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        startCapture(intent);
+
         return START_NOT_STICKY;
     }
 
-    private void check() {
-        Image image = reader.acquireLatestImage();
-        String message = image == null ? "I could not capture the screen"
-                : "Screen captured successfully";
-        if (image != null) image.close();
-        voice.speak(message, TextToSpeech.QUEUE_FLUSH, null, "test");
-        handler.postDelayed(this::stopSelf, 4000);
+    private void startCapture(Intent intent) {
+
+        if (running) {
+            return;
+        }
+
+        startForeground(
+                NOTIFICATION_ID,
+                createNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        );
+
+        MediaProjectionManager manager =
+                getSystemService(MediaProjectionManager.class);
+
+        int resultCode =
+                intent.getIntExtra("code", 0);
+
+        Intent data =
+                intent.getParcelableExtra("data");
+
+        if (data == null) {
+            stopSelf();
+            return;
+        }
+
+        projection =
+                manager.getMediaProjection(
+                        resultCode,
+                        data
+                );
+
+        if (projection == null) {
+            stopSelf();
+            return;
+        }
+
+        projection.registerCallback(
+                new MediaProjection.Callback() {
+                    @Override
+                    public void onStop() {
+                        stopCapture();
+                    }
+                },
+                handler
+        );
+
+        DisplayMetrics metrics =
+                getResources().getDisplayMetrics();
+
+        int width = metrics.widthPixels;
+        int height = metrics.heightPixels;
+        int density = metrics.densityDpi;
+
+        /*
+         * RGBA gives us pixel data that can later be
+         * passed to the chess-board detector.
+         */
+        imageReader =
+                ImageReader.newInstance(
+                        width,
+                        height,
+                        PixelFormat.RGBA_8888,
+                        2
+                );
+
+        imageReader.setOnImageAvailableListener(
+                imageListener,
+                handler
+        );
+
+        virtualDisplay =
+                projection.createVirtualDisplay(
+                        "ChessHelperScreen",
+                        width,
+                        height,
+                        density,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                        imageReader.getSurface(),
+                        null,
+                        handler
+                );
+
+        running = true;
+    }
+
+    private Notification createNotification() {
+
+        return new Notification.Builder(
+                this,
+                CHANNEL_ID
+        )
+                .setContentTitle("Chess Helper")
+                .setContentText("Screen analysis is running")
+                .setSmallIcon(
+                        android.R.drawable.ic_menu_view
+                )
+                .setOngoing(true)
+                .build();
+    }
+
+    private void createNotificationChannel() {
+
+        NotificationChannel channel =
+                new NotificationChannel(
+                        CHANNEL_ID,
+                        "Chess Helper Screen Capture",
+                        NotificationManager.IMPORTANCE_LOW
+                );
+
+        NotificationManager manager =
+                getSystemService(
+                        NotificationManager.class
+                );
+
+        manager.createNotificationChannel(channel);
+    }
+
+    private void stopCapture() {
+
+        running = false;
+
+        if (virtualDisplay != null) {
+            virtualDisplay.release();
+            virtualDisplay = null;
+        }
+
+        if (imageReader != null) {
+            imageReader.close();
+            imageReader = null;
+        }
+
+        if (projection != null) {
+            projection.stop();
+            projection = null;
+        }
+
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
     }
 
     @Override
     public void onDestroy() {
+
+        stopCapture();
+
         handler.removeCallbacksAndMessages(null);
-        if (display != null) display.release();
-        if (projection != null) projection.stop();
-        if (reader != null) reader.close();
-        if (voice != null) voice.shutdown();
+
+        super.onDestroy();
     }
 
     @Override
-    public IBinder onBind(Intent intent) { return null; }
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
 }
