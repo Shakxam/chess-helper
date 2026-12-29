@@ -21,65 +21,100 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class CaptureService extends Service {
 
     private static final String TAG = "ChessHelper";
     private static final String CHANNEL_ID = "chess_helper_capture";
 
-    private final Handler handler =
-            new Handler(Looper.getMainLooper());
+    private static final long ANALYSIS_INTERVAL_MS = 400;
+    private static final int MAX_ANALYSIS_DIMENSION = 720;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final AtomicBoolean processing = new AtomicBoolean(false);
 
     private MediaProjection projection;
     private VirtualDisplay virtualDisplay;
     private ImageReader imageReader;
 
     private ChessBoardDetector detector;
+    private ExecutorService analysisExecutor;
 
-    private boolean running = false;
+    private volatile boolean running = false;
+    private volatile long lastAnalysisTime = 0L;
 
-    private final ImageReader.OnImageAvailableListener
-            imageListener = reader -> {
-
+    private final ImageReader.OnImageAvailableListener imageListener = reader -> {
         if (!running) {
             return;
         }
 
-        Image image = reader.acquireLatestImage();
-
-        if (image == null) {
+        long now = System.currentTimeMillis();
+        if (now - lastAnalysisTime < ANALYSIS_INTERVAL_MS) {
+            Image skipped = reader.acquireLatestImage();
+            if (skipped != null) {
+                skipped.close();
+            }
             return;
         }
 
-        try {
-
-            Bitmap bitmap = imageToBitmap(image);
-
-            if (bitmap == null) {
-                return;
+        if (!processing.compareAndSet(false, true)) {
+            Image skipped = reader.acquireLatestImage();
+            if (skipped != null) {
+                skipped.close();
             }
-
-            ChessBoardDetector.Board board =
-                    detector.detect(bitmap);
-
-            if (board != null) {
-
-                Log.d(
-                        TAG,
-                        "Chessboard detected: " +
-                                "left=" + board.left +
-                                " top=" + board.top +
-                                " size=" + board.size +
-                                " square=" + board.squareSize()
-                );
-
-            }
-
-            bitmap.recycle();
-
-        } finally {
-            image.close();
+            return;
         }
+
+        Image image = reader.acquireLatestImage();
+        if (image == null) {
+            processing.set(false);
+            return;
+        }
+
+        lastAnalysisTime = now;
+
+        analysisExecutor.execute(() -> {
+            Bitmap bitmap = null;
+            Bitmap analysisBitmap = null;
+
+            try {
+                bitmap = imageToBitmap(image);
+
+                if (bitmap == null || !running) {
+                    return;
+                }
+
+                analysisBitmap = downscaleForAnalysis(bitmap);
+
+                ChessBoardDetector.Board board =
+                        detector.detect(analysisBitmap);
+
+                if (board != null) {
+                    Log.d(
+                            TAG,
+                            "Chessboard detected: left=" + board.left +
+                                    " top=" + board.top +
+                                    " size=" + board.size +
+                                    " square=" + board.squareSize()
+                    );
+                }
+
+            } catch (Throwable t) {
+                Log.e(TAG, "Frame analysis failed", t);
+            } finally {
+                if (analysisBitmap != null && analysisBitmap != bitmap) {
+                    analysisBitmap.recycle();
+                }
+                if (bitmap != null) {
+                    bitmap.recycle();
+                }
+                image.close();
+                processing.set(false);
+            }
+        });
     };
 
     @Override
@@ -87,29 +122,22 @@ public class CaptureService extends Service {
         super.onCreate();
 
         createNotificationChannel();
-
-        detector =
-                new ChessBoardDetector();
+        detector = new ChessBoardDetector();
+        analysisExecutor = Executors.newSingleThreadExecutor();
     }
 
     @Override
-    public int onStartCommand(
-            Intent intent,
-            int flags,
-            int startId) {
-
+    public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
-            stopSelf();
+            stopCapture();
             return START_NOT_STICKY;
         }
 
         startCapture(intent);
-
         return START_NOT_STICKY;
     }
 
     private void startCapture(Intent intent) {
-
         if (running) {
             return;
         }
@@ -121,29 +149,20 @@ public class CaptureService extends Service {
         );
 
         MediaProjectionManager manager =
-                getSystemService(
-                        MediaProjectionManager.class
-                );
+                getSystemService(MediaProjectionManager.class);
 
-        int resultCode =
-                intent.getIntExtra("code", 0);
-
-        Intent data =
-                intent.getParcelableExtra("data");
+        int resultCode = intent.getIntExtra("code", 0);
+        Intent data = intent.getParcelableExtra("data");
 
         if (data == null) {
-            stopSelf();
+            stopCapture();
             return;
         }
 
-        projection =
-                manager.getMediaProjection(
-                        resultCode,
-                        data
-                );
+        projection = manager.getMediaProjection(resultCode, data);
 
         if (projection == null) {
-            stopSelf();
+            stopCapture();
             return;
         }
 
@@ -157,137 +176,168 @@ public class CaptureService extends Service {
                 handler
         );
 
-        DisplayMetrics metrics =
-                getResources().getDisplayMetrics();
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
 
         int width = metrics.widthPixels;
         int height = metrics.heightPixels;
         int density = metrics.densityDpi;
 
-        imageReader =
-                ImageReader.newInstance(
-                        width,
-                        height,
-                        PixelFormat.RGBA_8888,
-                        2
-                );
+        imageReader = ImageReader.newInstance(
+                width,
+                height,
+                PixelFormat.RGBA_8888,
+                2
+        );
 
         imageReader.setOnImageAvailableListener(
                 imageListener,
                 handler
         );
 
-        virtualDisplay =
-                projection.createVirtualDisplay(
-                        "ChessHelperScreen",
-                        width,
-                        height,
-                        density,
-                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                        imageReader.getSurface(),
-                        null,
-                        handler
-                );
+        virtualDisplay = projection.createVirtualDisplay(
+                "ChessHelperScreen",
+                width,
+                height,
+                density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader.getSurface(),
+                null,
+                handler
+        );
 
         running = true;
+        lastAnalysisTime = 0L;
 
         Log.d(TAG, "Screen capture started");
     }
 
     private Bitmap imageToBitmap(Image image) {
-
-        Image.Plane[] planes =
-                image.getPlanes();
+        Image.Plane[] planes = image.getPlanes();
 
         if (planes.length == 0) {
             return null;
         }
 
         Image.Plane plane = planes[0];
+        ByteBuffer buffer = plane.getBuffer();
 
-        ByteBuffer buffer =
-                plane.getBuffer();
-
-        int pixelStride =
-                plane.getPixelStride();
-
-        int rowStride =
-                plane.getRowStride();
+        int pixelStride = plane.getPixelStride();
+        int rowStride = plane.getRowStride();
 
         int rowPadding =
-                rowStride -
-                        pixelStride * image.getWidth();
+                rowStride - pixelStride * image.getWidth();
 
         int bitmapWidth =
-                image.getWidth() +
-                        rowPadding / pixelStride;
+                image.getWidth() + rowPadding / pixelStride;
 
-        Bitmap bitmap =
-                Bitmap.createBitmap(
-                        bitmapWidth,
-                        image.getHeight(),
-                        Bitmap.Config.ARGB_8888
-                );
+        Bitmap bitmap = Bitmap.createBitmap(
+                bitmapWidth,
+                image.getHeight(),
+                Bitmap.Config.ARGB_8888
+        );
 
         buffer.rewind();
-
         bitmap.copyPixelsFromBuffer(buffer);
 
         if (bitmapWidth != image.getWidth()) {
-
-            Bitmap cropped =
-                    Bitmap.createBitmap(
-                            bitmap,
-                            0,
-                            0,
-                            image.getWidth(),
-                            image.getHeight()
-                    );
+            Bitmap cropped = Bitmap.createBitmap(
+                    bitmap,
+                    0,
+                    0,
+                    image.getWidth(),
+                    image.getHeight()
+            );
 
             bitmap.recycle();
-
             return cropped;
         }
 
         return bitmap;
     }
 
-    private Notification createNotification() {
+    private Bitmap downscaleForAnalysis(Bitmap source) {
+        int width = source.getWidth();
+        int height = source.getHeight();
+        int maxDimension = Math.max(width, height);
 
-        return new Notification.Builder(
-                this,
-                CHANNEL_ID
-        )
+        if (maxDimension <= MAX_ANALYSIS_DIMENSION) {
+            return source;
+        }
+
+        float scale =
+                (float) MAX_ANALYSIS_DIMENSION / maxDimension;
+
+        int newWidth = Math.max(1, Math.round(width * scale));
+        int newHeight = Math.max(1, Math.round(height * scale));
+
+        return Bitmap.createScaledBitmap(
+                source,
+                newWidth,
+                newHeight,
+                true
+        );
+    }
+
+    private Notification createNotification() {
+        return new Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("Chess Helper")
-                .setContentText(
-                        "Screen analysis is running"
-                )
-                .setSmallIcon(
-                        android.R.drawable.ic_menu_view
-                )
+                .setContentText("Screen analysis is running")
+                .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setOngoing(true)
                 .build();
     }
 
     private void createNotificationChannel() {
-
-        NotificationChannel channel =
-                new NotificationChannel(
-                        CHANNEL_ID,
-                        "Chess Helper Screen Capture",
-                        NotificationManager.IMPORTANCE_LOW
-                );
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID,
+                "Chess Helper Screen Capture",
+                NotificationManager.IMPORTANCE_LOW
+        );
 
         NotificationManager manager =
-                getSystemService(
-                        NotificationManager.class
-                );
+                getSystemService(NotificationManager.class);
 
         manager.createNotificationChannel(channel);
     }
 
     private void stopCapture() {
+        if (!running && projection == null &&
+                virtualDisplay == null && imageReader == null) {
+            return;
+        }
 
+        running = false;
+        handler.removeCallbacks(imageListener);
+
+        if (virtualDisplay != null) {
+            virtualDisplay.release();
+            virtualDisplay = null;
+        }
+
+        if (imageReader != null) {
+            imageReader.close();
+            imageReader = null;
+        }
+
+        if (projection != null) {
+            MediaProjection oldProjection = projection;
+            projection = null;
+            oldProjection.stop();
+        }
+
+        if (analysisExecutor != null) {
+            analysisExecutor.shutdownNow();
+            analysisExecutor = Executors.newSingleThreadExecutor();
+        }
+
+        processing.set(false);
+
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
         running = false;
 
         if (virtualDisplay != null) {
@@ -301,24 +351,17 @@ public class CaptureService extends Service {
         }
 
         if (projection != null) {
-            projection.stop();
+            MediaProjection oldProjection = projection;
             projection = null;
+            oldProjection.stop();
         }
 
-        stopForeground(
-                STOP_FOREGROUND_REMOVE
-        );
-
-        stopSelf();
-    }
-
-    @Override
-    public void onDestroy() {
-
-        stopCapture();
+        if (analysisExecutor != null) {
+            analysisExecutor.shutdownNow();
+            analysisExecutor = null;
+        }
 
         handler.removeCallbacksAndMessages(null);
-
         super.onDestroy();
     }
 
